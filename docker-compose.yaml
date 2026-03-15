@@ -1,0 +1,135 @@
+services:
+  # -------------------------------
+  # Zookeeper
+  # -------------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  # -------------------------------
+  # Kafka
+  # -------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  # -------------------------------
+  # PostgreSQL
+  # -------------------------------
+  db:
+    image: postgres:18.1
+    container_name: postgres
+    ports:
+      - "6541:5432"
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 513kesha
+      TZ: Europe/Moscow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # -------------------------------
+  # Eureka Server
+  # -------------------------------
+  eureka-server:
+    build:
+      context: .
+      dockerfile: eureka-server/Dockerfile
+    image: eureka-server:latest
+    ports:
+      - "8761:8761"
+    environment:
+      SPRING_PROFILES_ACTIVE: default
+
+  # -------------------------------
+  # Config Server
+  # -------------------------------
+  config-server:
+    build:
+      context: .
+      dockerfile: config-server/Dockerfile
+    image: config-server:latest
+    ports:
+      - "8888:8888"
+    depends_on:
+      - eureka-server
+    environment:
+      EUREKA_CLIENT_SERVICE_URL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+  # -------------------------------
+  # User Service
+  # -------------------------------
+  user-service:
+    build:
+      context: .
+      dockerfile: user-service/Dockerfile
+    image: user-service:latest
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+      - kafka
+      - eureka-server
+      - config-server
+    environment:
+      # Подключение к PostgreSQL по имени сервиса
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/postgres
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: 513kesha
+      # Hibernate диалект (явно)
+      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.PostgreSQLDialect
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EUREKA_CLIENT_SERVICE_URL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+  # -------------------------------
+  # Notification Service
+  # -------------------------------
+  notification-service:
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    image: notification-service:latest
+    ports:
+      - "8081:8081"
+    depends_on:
+      - kafka
+      - eureka-server
+      - config-server
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EUREKA_CLIENT_SERVICE_URL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+  # -------------------------------
+  # Gateway Service
+  # -------------------------------
+  gateway-service:
+    build:
+      context: .
+      dockerfile: gateway-service/Dockerfile
+    image: gateway-service:latest
+    ports:
+      - "8082:8080"
+    depends_on:
+      - eureka-server
+      - user-service
+      - notification-service
+      - config-server
+    environment:
+      EUREKA_CLIENT_SERVICE_URL_DEFAULTZONE: http://eureka-server:8761/eureka/
+    entrypoint: ["sh", "-c", "sleep 10 && java -jar /app/app.jar"]
